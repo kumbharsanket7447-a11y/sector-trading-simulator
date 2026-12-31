@@ -61,12 +61,14 @@
   const SUPABASE_KEY = "sb_publishable_cXhjqpK0bts-qN1xeqYTDw_rge38M3j";
   const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-  async function sendOtp() {
-    const email = document.getElementById("email").value;
-    const { error } = await sb.auth.signInWithOtp({ email });
-    document.getElementById("authMsg").innerText = error ? error.message : "Check your email for the login link or code!";
-  }
-
+ async function sendOtp() {
+  const email = document.getElementById("email").value;
+  const { error } = await sb.auth.signInWithOtp({
+    email,
+    options: { emailRedirectTo: window.location.origin + window.location.pathname }
+  });
+  document.getElementById("authMsg").innerText = error ? error.message : "Check your email for the login link or code!";
+}
   async function verifyOtp() {
     const email = document.getElementById("email").value;
     const token = document.getElementById("otp").value;
