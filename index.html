@@ -15,6 +15,7 @@
     th, td { padding: 8px; border-bottom: 1px solid #334155; text-align: left; }
     .hidden { display: none; }
     .badge { background: #f59e0b; color: #0f172a; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 700; }
+    .section { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid #334155; }
   </style>
 </head>
 <body>
@@ -38,8 +39,22 @@
 
     <div id="builderPanel" class="card hidden">
       <h3>Builder Control Panel</h3>
-      <button onclick="loadNews()">Load Paired News</button>
-      <div id="newsList" style="margin-top:10px;"></div>
+
+      <div class="section">
+        <label><input type="checkbox" id="mktOpen" /> Market Open</label>
+        <input id="activeSectors" type="text" placeholder="Sectors (comma-separated, e.g. IT,Banking,Pharma)" style="width:55%; margin:0 8px;" />
+        <button onclick="saveSettings()">Save Market Settings</button>
+      </div>
+
+      <div class="section">
+        <button onclick="loadPlayers()">Load Players (Allot Funds & Limits)</button>
+        <div id="playersList" style="margin-top:8px;"></div>
+      </div>
+
+      <div>
+        <button onclick="loadNews()">Load Paired News</button>
+        <div id="newsList" style="margin-top:10px;"></div>
+      </div>
     </div>
 
     <div class="card">
@@ -58,17 +73,18 @@
 
 <script>
   const SUPABASE_URL = "https://qggijahdlqcoxhrnhbzx.supabase.co";
-  const SUPABASE_KEY = "sb_publishable_cXhjqpK0bts-qN1xeqYTDw_rge38M3j";
+  const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFnZ2lqYWhkbHFjb3hocm5oYnp4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg1NDAyNjIsImV4cCI6MjExNDExNjI2Mn0.xmURJhwKRVV3gB5lHvuzDOEOknM1zdh-YPvvLrTGODM";
   const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
- async function sendOtp() {
-  const email = document.getElementById("email").value;
-  const { error } = await sb.auth.signInWithOtp({
-    email,
-    options: { emailRedirectTo: window.location.origin + window.location.pathname }
-  });
-  document.getElementById("authMsg").innerText = error ? error.message : "Check your email for the login link or code!";
-}
+  async function sendOtp() {
+    const email = document.getElementById("email").value;
+    const { error } = await sb.auth.signInWithOtp({
+      email,
+      options: { emailRedirectTo: window.location.origin + window.location.pathname }
+    });
+    document.getElementById("authMsg").innerText = error ? error.message : "Check your email for the login link or code!";
+  }
+
   async function verifyOtp() {
     const email = document.getElementById("email").value;
     const token = document.getElementById("otp").value;
@@ -77,25 +93,39 @@
     initApp();
   }
 
-  async function logout() { await sb.auth.signOut(); location.reload(); }
+  async function logout() {
+    await sb.auth.signOut();
+    location.reload();
+  }
 
   async function initApp() {
     const { data: { session } } = await sb.auth.getSession();
     if (!session) return;
+
     document.getElementById("authView").classList.add("hidden");
     document.getElementById("appView").classList.remove("hidden");
 
     const { data: profile } = await sb.from("profiles").select("*").eq("id", session.user.id).single();
-    document.getElementById("userRole").innerText = profile.role.toUpperCase();
-    document.getElementById("cashBal").innerText = "₹" + Number(profile.cash_balance).toLocaleString("en-IN");
-    document.getElementById("tradesToday").innerText = profile.trades_today + " / " + profile.max_trades_per_day;
-    if (profile.role === "builder") document.getElementById("builderPanel").classList.remove("hidden");
+    if (profile) {
+      document.getElementById("userRole").innerText = profile.role.toUpperCase();
+      document.getElementById("cashBal").innerText = "₹" + Number(profile.cash_balance).toLocaleString("en-IN");
+      document.getElementById("tradesToday").innerText = profile.trades_today + " / " + profile.max_trades_per_day;
+
+      if (profile.role === "builder") {
+        document.getElementById("builderPanel").classList.remove("hidden");
+        const { data: gs } = await sb.from("game_settings").select("*").eq("id", 1).single();
+        if (gs) {
+          document.getElementById("mktOpen").checked = gs.market_open;
+          document.getElementById("activeSectors").value = (gs.active_sectors || []).join(", ");
+        }
+      }
+    }
 
     const { data: cos } = await sb.from("companies").select("*").order("ticker");
     const tbody = document.getElementById("coTable");
     tbody.innerHTML = (cos || []).map(c => `
       <tr>
-        <td>${c.ticker} ${c.is_top20 ? '<span class="badge">TOP 20 #' + c.top20_rank + '</span>' : ''}</td>
+        <td>${c.ticker}${c.is_top20 ? '<span class="badge">TOP 20 #' + c.top20_rank + '</span>' : ''}</td>
         <td>${c.name}</td>
         <td>${c.sector}</td>
         <td>₹${Number(c.current_price).toFixed(2)}</td>
@@ -106,7 +136,7 @@
         </td>
       </tr>`).join("");
 
-    const top = (cos || []).filter(c => c.is_top20).sort((a,b) => a.top20_rank - b.top20_rank);
+    const top = (cos || []).filter(c => c.is_top20).sort((a, b) => a.top20_rank - b.top20_rank);
     document.getElementById("top20List").innerHTML = top.length
       ? top.map(t => `#${t.top20_rank} ${t.ticker} (₹${Number(t.current_price).toFixed(2)})`).join(" • ")
       : "Unlocks automatically after the first 10 trades.";
@@ -115,38 +145,49 @@
   async function trade(company_id, side) {
     const quantity = Number(document.getElementById("q_" + company_id).value);
     const { data: { session } } = await sb.auth.getSession();
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/trade-engine`, { method: "POST", headers: { "Content-Type": "application/json", "Authorization": "Bearer " + session.access_token }, body: JSON.stringify({ action: "trade", company_id, side, quantity }) }); const out = await res.json(); alert(out.error ? out.error : `${side} confirmed! Global Trade #${out.trade_count}`); initApp(); }  async function saveSettings() { const market_open = document.getElementById("mktOpen").checked; const active_sectors = document.getElementById("activeSectors").value.split(",").map(s => s.trim()).filter(Boolean); const { data: { session } } = await sb.auth.getSession(); const res = await fetch(`${SUPABASE_URL}/functions/v1/trade-engine`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + session.access_token },
+      body: JSON.stringify({ action: "update_settings", market_open, active_sectors })
+    });
+    const out = await res.json();
+    alert(out.error ? out.error : "Market settings saved!");
+    initApp();
+  }
+
+  async function loadPlayers() {
+    const { data: players } = await sb.from("profiles").select("*").order("email");
+    document.getElementById("playersList").innerHTML = (players || []).map(p => `
+      <div style="margin:6px 0; display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+        <span style="min-width:190px;">${p.email} (${p.role})</span>
+        Cash ₹<input id="bal_${p.id}" type="number" value="${p.cash_balance}" style="width:95px;" />
+        MaxQty<input id="qty_${p.id}" type="number" value="${p.max_shares_per_trade}" style="width:60px;" />
+        Daily<input id="day_${p.id}" type="number" value="${p.max_trades_per_day}" style="width:55px;" />
+        Cap ₹<input id="cap_${p.id}" type="number" value="${p.max_order_value}" style="width:95px;" />
+        <button onclick="updatePlayer('${p.id}')">Save</button>
+      </div>`).join("");
+  }
+
+  async function updatePlayer(target_user_id) {
+    const { data: { session } } = await sb.auth.getSession();
     const res = await fetch(`${SUPABASE_URL}/functions/v1/trade-engine`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "Authorization": "Bearer " + session.access_token },
-      body: JSON.stringify({ action: "trade", company_id, side, quantity })
+      body: JSON.stringify({
+        action: "update_player",
+        target_user_id,
+        cash_balance: document.getElementById("bal_" + target_user_id).value,
+        max_shares_per_trade: document.getElementById("qty_" + target_user_id).value,
+        max_trades_per_day: document.getElementById("day_" + target_user_id).value,
+        max_order_value: document.getElementById("cap_" + target_user_id).value
+      })
     });
     const out = await res.json();
-    alert(out.error ? out.error : `${side} confirmed! Global Trade #${out.trade_count}`);
+    alert(out.error ? out.error : "Player funds & limits updated!");
     initApp();
   }
 
   async function loadNews() {
     const { data: news } = await sb.from("news_events").select("*").eq("position", "A").order("pair_id");
     document.getElementById("newsList").innerHTML = (news || []).map(n => `
-      <div style="margin:6px 0; display:flex; justify-content:space-between; gap:10px;">
-        <span>Pair #${n.pair_id} [${n.sector}]: ${n.headline}</span>
-        <button onclick="triggerNews(${n.id})">${n.triggered ? "Re-Trigger" : "Trigger Pair"}</button>
-      </div>`).join("");
-  }
-
-  async function triggerNews(news_id) {
-    const { data: { session } } = await sb.auth.getSession();
-    const res = await fetch(`${SUPABASE_URL}/functions/v1/trade-engine`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + session.access_token },
-      body: JSON.stringify({ action: "trigger_news", news_id })
-    });
-    const out = await res.json();
-    alert("Triggered: " + (out.triggered || []).join("  |  "));
-    initApp();
-  }
-
-  initApp();
-</script>
-</body>
-</html>
+      <div style="margin:6px 0; display:flex; justify-content:space-between; gap:
