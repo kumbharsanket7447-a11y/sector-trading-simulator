@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sector Trading Simulator</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    input, select, button { padding: 8px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; }
+    button { background: #22c55e; color: #052e16; font-weight: 700; border: none; cursor: pointer; }
+    button.sell { background: #ef4444; color: #fff; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; margin-top: 8px; }
+    th, td { padding: 8px; border-bottom: 1px solid #334155; text-align: left; }
+    .hidden { display: none; }
+    .badge { background: #f59e0b; color: #0f172a; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div id="authView" class="card" style="max-width:420px; margin: 60px auto;">
+    <h2>Trading Simulator Login</h2>
+    <p>Enter your email to receive a login link or 6-digit code.</p>
+    <input id="email" type="email" placeholder="you@gmail.com" style="width:100%; margin-bottom:10px; box-sizing:border-box;" />
+    <button onclick="sendOtp()" style="width:100%; margin-bottom:12px;">Send Login Link / Code</button>
+    <input id="otp" type="text" placeholder="Enter 6-digit code (if sent)" style="width:100%; margin-bottom:10px; box-sizing:border-box;" />
+    <button onclick="verifyOtp()" style="width:100%;">Verify & Enter</button>
+    <p id="authMsg" style="color:#94a3b8; font-size:0.85rem;"></p>
+  </div>
+
+  <div id="appView" class="hidden">
+    <div class="card" style="display:flex; justify-content:space-between; align-items:center;">
+      <div>
+        <strong id="userRole"></strong> | Cash: <strong id="cashBal">₹0</strong> | Trades Today: <strong id="tradesToday">0</strong>
+      </div>
+      <button onclick="logout()" class="sell">Logout</button>
+    </div>
+
+    <div id="builderPanel" class="card hidden">
+      <h3>Builder Control Panel</h3>
+      <button onclick="loadNews()">Load Paired News</button>
+      <div id="newsList" style="margin-top:10px;"></div>
+    </div>
+
+    <div class="card">
+      <h3>Top 20 Frozen Index (Updates every 10 trades)</h3>
+      <div id="top20List">Loading...</div>
+    </div>
+
+    <div class="card">
+      <h3>Active Sector Companies</h3>
+      <table>
+        <thead><tr><th>Ticker</th><th>Company</th><th>Sector</th><th>Price (₹)</th><th>Qty</th><th>Action</th></tr></thead>
+        <tbody id="coTable"></tbody>
+      </table>
+    </div>
+  </div>
+
+<script>
+  const SUPABASE_URL = "https://qggijahdlqcoxhrnhbzx.supabase.co";
+  const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...YOUR_FULL_KEY";
+  const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+  async function sendOtp() {
+    const email = document.getElementById("email").value;
+    const { error } = await sb.auth.signInWithOtp({ email });
+    document.getElementById("authMsg").innerText = error ? error.message : "Check your email for the login link or code!";
+  }
+
+  async function verifyOtp() {
+    const email = document.getElementById("email").value;
+    const token = document.getElementById("otp").value;
+    const { error } = await sb.auth.verifyOtp({ email, token, type: "email" });
+    if (error) return document.getElementById("authMsg").innerText = error.message;
+    initApp();
+  }
+
+  async function logout() { await sb.auth.signOut(); location.reload(); }
+
+  async function initApp() {
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session) return;
+    document.getElementById("authView").classList.add("hidden");
+    document.getElementById("appView").classList.remove("hidden");
+
+    const { data: profile } = await sb.from("profiles").select("*").eq("id", session.user.id).single();
+    document.getElementById("userRole").innerText = profile.role.toUpperCase();
+    document.getElementById("cashBal").innerText = "₹" + Number(profile.cash_balance).toLocaleString("en-IN");
+    document.getElementById("tradesToday").innerText = profile.trades_today + " / " + profile.max_trades_per_day;
+    if (profile.role === "builder") document.getElementById("builderPanel").classList.remove("hidden");
+
+    const { data: cos } = await sb.from("companies").select("*").order("ticker");
+    const tbody = document.getElementById("coTable");
+    tbody.innerHTML = (cos || []).map(c => `
+      <tr>
+        <td>${c.ticker} ${c.is_top20 ? '<span class="badge">TOP 20 #' + c.top20_rank + '</span>' : ''}</td>
+        <td>${c.name}</td>
+        <td>${c.sector}</td>
+        <td>₹${Number(c.current_price).toFixed(2)}</td>
+        <td><input id="q_${c.id}" type="number" value="1" min="1" style="width:65px;" /></td>
+        <td>
+          <button onclick="trade(${c.id}, 'BUY')">BUY</button>
+          <button class="sell" onclick="trade(${c.id}, 'SELL')">SELL</button>
+        </td>
+      </tr>`).join("");
+
+    const top = (cos || []).filter(c => c.is_top20).sort((a,b) => a.top20_rank - b.top20_rank);
+    document.getElementById("top20List").innerHTML = top.length
+      ? top.map(t => `#${t.top20_rank} ${t.ticker} (₹${Number(t.current_price).toFixed(2)})`).join(" • ")
+      : "Unlocks automatically after the first 10 trades.";
+  }
+
+  async function trade(company_id, side) {
+    const quantity = Number(document.getElementById("q_" + company_id).value);
+    const { data: { session } } = await sb.auth.getSession();
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/trade-engine`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + session.access_token },
+      body: JSON.stringify({ action: "trade", company_id, side, quantity })
+    });
+    const out = await res.json();
+    alert(out.error ? out.error : `${side} confirmed! Global Trade #${out.trade_count}`);
+    initApp();
+  }
+
+  async function loadNews() {
+    const { data: news } = await sb.from("news_events").select("*").eq("position", "A").order("pair_id");
+    document.getElementById("newsList").innerHTML = (news || []).map(n => `
+      <div style="margin:6px 0; display:flex; justify-content:space-between; gap:10px;">
+        <span>Pair #${n.pair_id} [${n.sector}]: ${n.headline}</span>
+        <button onclick="triggerNews(${n.id})">${n.triggered ? "Re-Trigger" : "Trigger Pair"}</button>
+      </div>`).join("");
+  }
+
+  async function triggerNews(news_id) {
+    const { data: { session } } = await sb.auth.getSession();
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/trade-engine`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + session.access_token },
+      body: JSON.stringify({ action: "trigger_news", news_id })
+    });
+    const out = await res.json();
+    alert("Triggered: " + (out.triggered || []).join("  |  "));
+    initApp();
+  }
+
+  initApp();
+</script>
+</body>
+</html>
